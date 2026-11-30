@@ -510,7 +510,7 @@
     const download = (blob, name) => {
       const url = URL.createObjectURL(blob)
       const link = Object.assign(document.createElement('a'), { href: url, download: name })
-      link.click()
+      document.body.appendChild(link); link.click(); link.remove()
       // Revoking in the same tick loses the download on some browsers.
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     }
@@ -524,7 +524,7 @@
         // Buffered into a Blob because a download needs one and a save archive
         // is kilobytes. The SDK streams regardless — a host uploading this
         // would pipe the stream straight into the request instead.
-        const archive = await new Response(await exportSaves()).blob()
+        const archive = await new Response(await exportSaves({ namespace: 'celeste' })).blob()
         const stamp = new Date().toISOString().slice(0, 10)
         download(archive, `celeste-saves-${stamp}.tar.gz`)
         setPrefsStatus(`Backed up ${kb(archive.size)} of saves.`)
@@ -546,7 +546,7 @@
       importButton.disabled = true
       setPrefsStatus('Restoring saves…')
       try {
-        const restored = await importSaves(file)
+        const restored = await importSaves(file, 'celeste')
         setPrefsStatus(
           restored === 0
             ? 'That archive had no saves in it.'
