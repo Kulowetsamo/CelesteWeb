@@ -87,7 +87,7 @@ window.CELESTE = {
 
   gameDirectory: () => picked,
 
-  stagedInstall: () => sdk.stagedInstall(),
+  stagedInstall: () => sdk.stagedInstall('celeste'),
   exportSaves: () => sdk.exportSaves({ namespace: 'celeste' }),
   importSaves: (archive) => sdk.importSaves(archive, 'celeste'),
   purgeStorage: () => sdk.purgeStorage(),
