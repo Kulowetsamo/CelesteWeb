@@ -1,0 +1,98 @@
+﻿name: Deploy to Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  RUNTIME_REPO: https://github.com/MercuryWorkshop/celeste-wasm
+  RUNTIME_REV: 70ab8ae24e0ea9f06bc9c9248278038a89cd2a59
+  EVEREST_REF: a756f4710f81dd30e41469a950fd245451dd55d9
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install -g pnpm@10
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            9.0.x
+            8.0.x
+      - name: Install mono
+        run: sudo apt-get update && sudo apt-get install -y mono-devel
+      - run: npm ci
+      - run: make build-sdk
+
+      - name: Cache loader toolchains
+        uses: actions/cache@v4
+        with:
+          path: .tmp/celeste-loader-src/statics
+          key: loader-statics-${{ env.RUNTIME_REV }}
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: .tmp/nuget
+          key: loader-nuget-${{ env.RUNTIME_REV }}
+          restore-keys: loader-nuget-
+      - name: Restore built runtime
+        id: rt
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/celeste/_framework
+            dist/celeste/runtime.json
+          key: built-runtime-${{ env.RUNTIME_REV }}
+      - name: Build runtime from source
+        if: steps.rt.outputs.cache-hit != 'true'
+        env:
+          RUNTIME_SOURCE: '1'
+        run: make build-runtime
+
+      - name: Restore built Everest
+        id: ev
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/celeste/everest.*
+            dist/celeste/celeste-icon.png
+          key: built-everest-${{ env.EVEREST_REF }}
+      - name: Build Everest
+        if: steps.ev.outputs.cache-hit != 'true'
+        run: make build-everest
+
+      - name: Add the auto-install script
+        run: |
+          cp src/demo/autoinstall.js dist/autoinstall.js
+          rm -f dist/celeste-install.tar
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
