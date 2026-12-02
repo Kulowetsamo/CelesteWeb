@@ -41,3 +41,64 @@ async function staged() {
   s.textContent = '#pick-folder, .drop-grid { display: none !important; }';
   document.head.appendChild(s);
 })();
+// Cloud saves through the Cloudflare Worker. Open the site once per browser with #k=YOUR_KEY.
+(() => {
+  const API = 'https://celeste-saves.aliyevnihadtlb.workers.dev/';
+  const NSP = 'celeste';
+  const K = { key: 'celeste-sync-key', mark: 'celeste-sync-mark', hash: 'celeste-sync-hash' };
+  const m = location.hash.match(/[#&]k=([0-9a-f]+)/i);
+  if (m) {
+    localStorage.setItem(K.key, m[1]);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  const key = localStorage.getItem(K.key);
+  if (!key) return;
+  const auth = { Authorization: 'Bearer ' + key };
+  const hex = async (blob) =>
+    [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))]
+      .map((b) => b.toString(16).padStart(2, '0')).join('');
+  const local = async () => new Response(await sdk.exportSaves({ namespace: NSP })).blob();
+  const get = () => fetch(API, { headers: auth, cache: 'no-store' });
+
+  async function push() {
+    try {
+      const blob = await local();
+      if (blob.size < 100) return;
+      const h = await hex(blob);
+      if (h === localStorage.getItem(K.hash)) return;
+      const r = await fetch(API, { method: 'PUT', headers: auth, body: blob });
+      if (!r.ok) return console.warn('cloud save upload failed', r.status);
+      const g = await get();
+      localStorage.setItem(K.hash, h);
+      if (g.ok) localStorage.setItem(K.mark, g.headers.get('X-Updated'));
+    } catch (e) { console.warn('cloud save upload error', e); }
+  }
+
+  async function pull() {
+    try {
+      const r = await get();
+      if (r.status === 403) return console.warn('cloud saves: wrong key');
+      if (!r.ok) return;
+      const stamp = r.headers.get('X-Updated');
+      if (stamp === localStorage.getItem(K.mark)) return;
+      const blob = await r.blob();
+      const mine = await local();
+      const changedLocal = mine.size >= 100 && (await hex(mine)) !== localStorage.getItem(K.hash);
+      if (changedLocal && !confirm('This browser and the cloud both have save changes.\n\nOK = use the cloud save\nCancel = keep this browser and overwrite the cloud')) {
+        localStorage.setItem(K.mark, stamp);
+        localStorage.removeItem(K.hash);
+        return;
+      }
+      await sdk.importSaves(blob, NSP);
+      localStorage.setItem(K.mark, stamp);
+      localStorage.setItem(K.hash, await hex(await local()));
+    } catch (e) { console.warn('cloud save download error', e); }
+  }
+
+  (async () => {
+    if (await staged()) await pull();
+    setInterval(push, 300000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') push(); });
+    addEventListener('pagehide', push);
+  })();
+})();
